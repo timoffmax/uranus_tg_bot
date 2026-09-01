@@ -19,7 +19,15 @@ go build -o anus-bot .   # build
 go test ./...            # run tests (the detection suite needs no DB or network)
 ```
 
-There is no linter config, Makefile, or CI. The compiled binary `anus-bot` is tracked in git, so a rebuild shows up as a modified file.
+There is no linter config, Makefile, or CI. The compiled binary `anus-bot` is tracked in git, so a rebuild shows up as a modified file — on the server too, which is why the deploy script discards it before pulling.
+
+## Deploying
+
+`./bin/deploy` (or `--restart-only` to just bounce the service). It needs `bin/deploy.conf`, gitignored because it holds server details — copy `bin/deploy.conf.sample` and fill it in.
+
+The script SSHes to the box, fast-forwards `/var/www/uranus_tg_bot` to `origin/master`, re-vendors, builds, and runs the test suite **before** swapping the live binary, keeping the old one as `anus-bot.previous`. It restarts `tg-anus-bot.service` (note the name — the unit is still described as "Vocabulary bot") and rolls back automatically if the service doesn't come up. Go lives at `/usr/local/go/bin` there and is not on the default non-login `PATH`, which is why the script exports it.
+
+The bot runs as user `tgbot` from a `.env` on the server that is not in git.
 
 ## Architecture
 

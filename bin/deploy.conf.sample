@@ -1,0 +1,19 @@
+# Deploy Configuration for the Anus Telegram Bot
+# ==============================================
+# Copy this file to deploy.conf and update with your server details
+
+# Server Configuration
+SERVER_IP="your.server.ip.address"
+SERVER_USER="your_username"
+
+# Deployment Paths
+REMOTE_DIR="/var/www/uranus_tg_bot"
+
+# Service Configuration
+SERVICE_NAME="tg-anus-bot"
+SYSLOG_IDENTIFIER="tg-anus-bot"
+
+# Build Configuration
+BRANCH="master"
+BINARY_NAME="anus-bot"
+GO_BIN_DIR="/usr/local/go/bin"

@@ -24,3 +24,10 @@ vendor/
 vocabulary-bot
 main
 
+
+# Deploy config (contains server credentials)
+bin/deploy.conf
+
+# Deploy build artifacts
+anus-bot.new
+anus-bot.previous
