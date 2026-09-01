@@ -7,11 +7,15 @@ import (
 	"github.com/timoffmax/vocabulary-bot/model/api/request/message"
 	"github.com/timoffmax/vocabulary-bot/model/api/request/payload"
 	"github.com/timoffmax/vocabulary-bot/model/api/response"
-	"github.com/timoffmax/vocabulary-bot/model/api/response/utils"
 	"github.com/timoffmax/vocabulary-bot/service/db"
+	"github.com/timoffmax/vocabulary-bot/service/detection"
 	"strconv"
 	"time"
 )
+
+const watchingText = "I'm watching for ur anus"
+
+const elapsedTextFormat = "%d days %d hours %d minutes %d seconds without anus mentioning"
 
 func listenForUpdates() {
 	var offset int
@@ -53,61 +57,64 @@ func getRecentUpdates(offset int) []*response.TgUpdate {
 }
 
 func processUpdate(upd *response.TgUpdate) {
-	var origMessage response.TgMessage
-	var origUser response.TgUser
-	var origChat response.TgChat
+	origMessage := upd.Message
+	isUserMessage := (0 != origMessage.MessageId) && (0 != origMessage.From.Id)
 
-	if 0 != upd.Message.MessageId {
-		origMessage = upd.Message
-		origUser = origMessage.From
-		origChat = origMessage.Chat
+	if (true == isUserMessage) && (true == detection.IsAnusMention(origMessage.Text)) {
+		handleAnusMention(&origMessage)
+	}
+}
+
+// handleAnusMention reports the time passed since the previous mention in the
+// chat, acknowledges the new one, and records it.
+func handleAnusMention(origMessage *response.TgMessage) {
+	chatId := origMessage.Chat.Id
+	storedChatId := strconv.FormatInt(chatId, 10)
+	prevMessage := db.GetPreviousAnusMessage(storedChatId)
+
+	if nil != prevMessage {
+		elapsedText := formatElapsedTime(prevMessage.CreatedAt)
+		sendReply(chatId, int(prevMessage.MessageId), elapsedText)
 	}
 
-	if 0 == origUser.Id {
-		return
+	sendReply(chatId, origMessage.MessageId, watchingText)
+
+	anusMessage := entity.AnusMessage{
+		MessageId: uint(origMessage.MessageId),
+		ChatId:    storedChatId,
 	}
 
-	if utils.IsAnusMessage(&origMessage) {
-		var prevMessage = db.GetPreviousAnusMessage(strconv.FormatInt(origChat.Id, 10))
+	db.CreateAnusMessage(&anusMessage)
+}
 
-		if nil != prevMessage {
-			var currentDate = time.Now().Unix()
-			var prevDate = prevMessage.CreatedAt.Unix()
-			var diffSecondsTotal = (currentDate - prevDate)
-			var diffDays = diffSecondsTotal / 60 / 60 / 24
-			var diffHours = (diffSecondsTotal / 60 / 60) % 24
-			var diffMinutes = (diffSecondsTotal / 60) % 60
-			var diffSeconds = diffSecondsTotal % 60
+// formatElapsedTime renders how much time has passed since the given moment.
+func formatElapsedTime(since time.Time) string {
+	elapsed := time.Since(since)
+	totalSeconds := int64(elapsed.Seconds())
 
-			requestPayload := payload.TgPlSendMessage{
-				ChatId:    origChat.Id,
-				ParseMode: payload.ParseModeHTML,
-			}
-
-			requestPayload.Text = fmt.Sprintf(
-				"%d days %d hours %d minutes %d seconds without anus mentioning",
-				uint64(diffDays),
-				uint64(diffHours),
-				uint64(diffMinutes),
-				uint64(diffSeconds),
-			)
-			requestPayload.ReplyToMessageId = int(prevMessage.MessageId)
-			message.NewSendMessage(requestPayload)
-		}
-
-		requestPayload := payload.TgPlSendMessage{
-			ChatId:    origChat.Id,
-			ParseMode: payload.ParseModeHTML,
-		}
-		requestPayload.Text = "I'm watching for ur anus"
-		requestPayload.ReplyToMessageId = origMessage.MessageId
-		message.NewSendMessage(requestPayload)
-
-		anusMessage := entity.AnusMessage{
-			MessageId: uint(origMessage.MessageId),
-			ChatId:    strconv.FormatInt(origChat.Id, 10),
-		}
-
-		db.CreateAnusMessage(&anusMessage)
+	if 0 > totalSeconds {
+		totalSeconds = 0
 	}
+
+	result := fmt.Sprintf(
+		elapsedTextFormat,
+		totalSeconds/60/60/24,
+		(totalSeconds/60/60)%24,
+		(totalSeconds/60)%60,
+		totalSeconds%60,
+	)
+
+	return result
+}
+
+// sendReply posts a text reply to the given message of the chat.
+func sendReply(chatId int64, replyToMessageId int, text string) {
+	requestPayload := payload.TgPlSendMessage{
+		ChatId:    chatId,
+		ParseMode: payload.ParseModeHTML,
+	}
+	requestPayload.Text = text
+	requestPayload.ReplyToMessageId = replyToMessageId
+
+	message.NewSendMessage(requestPayload)
 }
