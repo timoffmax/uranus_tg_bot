@@ -32,11 +32,10 @@ func EstablishConnection() {
 	}
 }
 
+// CloseConnection closes the DB connection; the next EstablishConnection opens a new one.
 func CloseConnection() {
-	sqlDB, err := DbConnection.DB()
-
-	if nil != err {
-		sqlDB.Close()
+	if nil != DbConnection {
+		closeSqlDB()
 	}
 }
 
@@ -65,4 +64,14 @@ func getDSN() string {
 	)
 
 	return result
+}
+
+func closeSqlDB() {
+	sqlDB, err := DbConnection.DB()
+
+	if nil == err {
+		sqlDB.Close()
+	}
+
+	DbConnection = nil
 }

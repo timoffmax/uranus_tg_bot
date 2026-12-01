@@ -5,7 +5,8 @@ import (
 	"os"
 )
 
-const tgBotToken = "TG_BOT_TOKEN"
+// TgBotTokenEnv is the env variable that holds the bot token.
+const TgBotTokenEnv = "TG_BOT_TOKEN"
 
 const dbHost = "DB_HOST"
 const dbPort = "DB_PORT"
@@ -22,7 +23,7 @@ func loadConfig() {
 }
 
 func GetTgBotToken() string {
-	return os.Getenv(tgBotToken)
+	return os.Getenv(TgBotTokenEnv)
 }
 
 func GetDbHost() string {

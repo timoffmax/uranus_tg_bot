@@ -15,7 +15,6 @@ func initApp() {
 	loadEnvFile()
 
 	database.EstablishConnection()
-	defer database.CloseConnection()
 }
 
 func initConfig() {
@@ -24,7 +23,6 @@ func initConfig() {
 
 func initDB() {
 	database.EstablishConnection()
-	defer database.CloseConnection()
 }
 
 func loadEnvFile() {

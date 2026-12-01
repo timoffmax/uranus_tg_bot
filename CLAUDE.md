@@ -31,7 +31,7 @@ The bot runs as user `tgbot` from a `.env` on the server that is not in git.
 
 ## Architecture
 
-Flow: `main.go` → `app.Run()` → `app/updates.go:listenForUpdates()` — an infinite long-polling loop calling Telegram `getUpdates` with an offset, dispatching each update to `processUpdate()`.
+Flow: `main.go` → `app.Run()` → `app/updates.go:listenForUpdates()` — an infinite long-polling loop calling Telegram `getUpdates` with an offset, dispatching each update to `processUpdate()`. A failed `getUpdates` (transport error or non-200 answer) sets `GetUpdates.Err`, and the loop waits 5 s instead of crashing. The HTTP client timeout (`request.HttpClientTimeout`) must stay above the long-poll timeout. The DB pool stays open between batches.
 
 - **`model/api/request/`** — hand-rolled Telegram Bot API client (no SDK). `authorized_request.go` builds URLs from `https://api.telegram.org/bot{{token}}/{{method_name}}`; GET payloads are serialized to querystrings via `url` struct tags (go-querystring), POST payloads as JSON. Each API method has a wrapper struct in `request/message/`, `request/command/`, or `request/other/` whose `New*()` constructor **sends the request immediately** and stores the decoded result in `ResponsePayload`. Request payload structs live in `request/payload/`.
 - **`model/api/response/`** — Telegram response structs (`TgUpdate`, `TgMessage`, `TgChat`, `TgUser`, …).

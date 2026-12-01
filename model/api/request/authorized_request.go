@@ -3,12 +3,15 @@ package request
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/google/go-querystring/query"
 	"github.com/timoffmax/vocabulary-bot/config"
 	"io/ioutil"
 	"net/http"
+	"net/url"
 	"strings"
+	"time"
 )
 
 const API_URL = "https://api.telegram.org/bot{{token}}/{{method_name}}"
@@ -21,6 +24,9 @@ const RequestMethodGET = "GET"
 const RequestMethodPOST = "POST"
 
 const HeaderContentType = "Content-Type"
+
+// HttpClientTimeout bounds one API call; it must exceed the getUpdates long-poll timeout.
+const HttpClientTimeout = 60 * time.Second
 
 type AuthorizedRequest struct {
 	Token              string      `json:"token"`
@@ -44,16 +50,25 @@ type AbstractTgPayload struct {
 
 func (r *AuthorizedRequest) Send(respPayload interface{}) (ResponseInfo, error) {
 	var result ResponseInfo
+	var response *http.Response
 	request, err := prepareRequest(r)
 
 	if nil == err {
-		response, err := sendRequest(request)
+		response, err = sendRequest(request)
+	}
+
+	// TODO: Use a logger
+	if nil != err {
+		err = hideRequestURL(r, err)
+		fmt.Println("Request error: ", err)
+	}
+
+	if (nil == err) && (nil != response) {
 		defer response.Body.Close()
 
-		result := parseResponse(response, err, &respPayload)
+		result = parseResponse(response, &respPayload)
 
-		// TODO: Use a logger
-		if 200 != result.StatusCode {
+		if http.StatusOK != result.StatusCode {
 			fmt.Println("Response error: ", result.StatusCode, " - ", result.Message)
 		}
 	}
@@ -72,7 +87,10 @@ func prepareRequest(r *AuthorizedRequest) (*http.Request, error) {
 	jsonPayload, _ := json.Marshal(r.Payload)
 
 	request, err := http.NewRequest(r.RequestMethod, requestURL, bytes.NewBuffer(jsonPayload))
-	request.Header.Set(HeaderContentType, r.RequestContentType)
+
+	if nil == err {
+		request.Header.Set(HeaderContentType, r.RequestContentType)
+	}
 
 	return request, err
 
@@ -114,15 +132,27 @@ func prepareRequestURL(r *AuthorizedRequest) string {
 Sends the request and returns the response
 */
 func sendRequest(r *http.Request) (*http.Response, error) {
-	client := &http.Client{}
+	client := &http.Client{Timeout: HttpClientTimeout}
 	return client.Do(r)
+}
+
+// hideRequestURL drops the request URL, which carries the bot token, from a transport error.
+func hideRequestURL(r *AuthorizedRequest, err error) error {
+	result := err
+	var urlErr *url.Error
+
+	if true == errors.As(err, &urlErr) {
+		result = fmt.Errorf("%s %s: %w", urlErr.Op, r.ApiMethod, urlErr.Err)
+	}
+
+	return result
 }
 
 /*
 *
 FIll the response general structure with the received response information
 */
-func parseResponse(response *http.Response, error error, respPayload *interface{}) ResponseInfo {
+func parseResponse(response *http.Response, respPayload *interface{}) ResponseInfo {
 	result := ResponseInfo{}
 	tgPayload := bodyToTgPayload(response, respPayload)
 
@@ -130,10 +160,6 @@ func parseResponse(response *http.Response, error error, respPayload *interface{
 
 	if "" != tgPayload.Description {
 		result.Message = tgPayload.Description
-	}
-
-	if nil != error {
-		result.Message = error.Error()
 	}
 
 	return result

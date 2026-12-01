@@ -17,43 +17,55 @@ const watchingText = "I'm watching for ur anus"
 
 const elapsedTextFormat = "%d days %d hours %d minutes %d seconds without anus mentioning"
 
+// longPollTimeoutSeconds is how long Telegram holds getUpdates open; below request.HttpClientTimeout.
+const longPollTimeoutSeconds = 25
+
+// failedPollDelay is the pause after a failed getUpdates, so an outage doesn't spin.
+const failedPollDelay = 5 * time.Second
+
 func listenForUpdates() {
 	var offset int
 
 	for {
-		lastProcessedUpd := processRecentUpdates(offset)
+		lastProcessedUpd, err := processRecentUpdates(offset)
 
 		if nil != lastProcessedUpd {
 			offset = lastProcessedUpd.UpdateId + 1
 		}
+
+		if nil != err {
+			time.Sleep(failedPollDelay)
+		}
 	}
 }
 
-func processRecentUpdates(offset int) *response.TgUpdate {
+// processRecentUpdates handles one getUpdates batch; the DB pool stays open between batches.
+func processRecentUpdates(offset int) (*response.TgUpdate, error) {
 	database.EstablishConnection()
-	defer database.CloseConnection()
 
 	var lastProcessedUpd *response.TgUpdate
-	updates := getRecentUpdates(offset)
+	updates, err := getRecentUpdates(offset)
 
 	for _, update := range updates {
 		processUpdate(update)
 		lastProcessedUpd = update
 	}
 
-	return lastProcessedUpd
+	return lastProcessedUpd, err
 }
 
-func getRecentUpdates(offset int) []*response.TgUpdate {
+// getRecentUpdates long-polls Telegram and returns the updates and the getUpdates failure, if any.
+func getRecentUpdates(offset int) ([]*response.TgUpdate, error) {
 	updates := message.NewGetUpdates(payload.TgPlGetUpdates{
 		Offset:         offset,
+		Timeout:        longPollTimeoutSeconds,
 		AllowedUpdates: []string{"message"},
 	})
 
 	respPayload := updates.ResponsePayload
 	result := respPayload.Items
 
-	return result
+	return result, updates.Err
 }
 
 func processUpdate(upd *response.TgUpdate) {
