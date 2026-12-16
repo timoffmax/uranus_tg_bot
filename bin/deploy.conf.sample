@@ -13,7 +13,6 @@ REMOTE_DIR="/var/www/uranus_tg_bot"
 SERVICE_NAME="tg-anus-bot"
 SYSLOG_IDENTIFIER="tg-anus-bot"
 
-# Build Configuration
-BRANCH="master"
+# Build Configuration (the script always deploys master)
 BINARY_NAME="anus-bot"
 GO_BIN_DIR="/usr/local/go/bin"
