@@ -56,6 +56,19 @@ fi
 check_deploy_source() {
     local current_branch
     local dirty_files
+    local hidden_files
+    local git_env_vars
+
+    # An inherited value would point every check below at another repo, so
+    # unset the variables that git rev-parse --local-env-vars lists (GIT_DIR,
+    # GIT_WORK_TREE, GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY, GIT_COMMON_DIR...).
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
+    if ! git_env_vars="$(git rev-parse --local-env-vars)"; then
+        log_error "Cannot list the git environment variables."
+        exit 1
+    fi
+    # shellcheck disable=SC2086 # one variable name per word
+    unset $git_env_vars
 
     # Old configs still set BRANCH. The deployed branch is fixed, so refuse
     # any other value instead of silently ignoring it.
@@ -75,13 +88,31 @@ check_deploy_source() {
         exit 1
     fi
 
-    dirty_files="$(git -C "$PROJECT_DIR" status --porcelain)"
+    # --untracked-files=all overrides a status.showUntrackedFiles=no setting.
+    # core.fsmonitor=false stops a monitor hook from hiding changed files.
+    if ! dirty_files="$(git -C "$PROJECT_DIR" -c core.fsmonitor=false status --porcelain --untracked-files=all)"; then
+        log_error "Cannot read the status of the working tree."
+        exit 1
+    fi
     if [ -n "$dirty_files" ]; then
         log_error "The working tree has uncommitted changes. Commit them and merge them into $DEPLOY_BRANCH, or stash them."
         echo "$dirty_files"
         if [ -n "$(git -C "$PROJECT_DIR" status --porcelain -- "$BINARY_NAME")" ]; then
             log_error "A local build changes the tracked $BINARY_NAME. Restore it with: git checkout HEAD -- $BINARY_NAME"
         fi
+        exit 1
+    fi
+
+    # git status does not show changes to files marked assume-unchanged
+    # (lowercase tag) or skip-worktree (S), so refuse those marks.
+    if ! hidden_files="$(git -C "$PROJECT_DIR" ls-files -v)"; then
+        log_error "Cannot list the tracked files."
+        exit 1
+    fi
+    hidden_files="$(printf '%s\n' "$hidden_files" | grep -E '^([a-z]|S) ' || true)"
+    if [ -n "$hidden_files" ]; then
+        log_error "Tracked files are marked assume-unchanged or skip-worktree, so git status can hide their changes. Clear the marks with git update-index --no-assume-unchanged / --no-skip-worktree."
+        echo "$hidden_files"
         exit 1
     fi
 

@@ -12,7 +12,7 @@ disable-model-invocation: true
 
 ## What the script does
 
-- Checks the local checkout first: it must be on `master`, clean and equal to `origin/master`. `--restart-only` skips this check, because it deploys no code.
+- Checks the local checkout first: it must be on `master`, clean and equal to `origin/master`. Untracked files count as changes; ignored files are allowed. Tracked files marked assume-unchanged or skip-worktree also make it refuse. `--restart-only` skips this check, because it deploys no code.
 - SSHes to the box and hard-resets `/var/www/uranus_tg_bot` to the checked `master` commit. Commits or edits made only on the server are lost.
 - Discards the tracked `anus-bot` binary before the pull, because a rebuild shows up as a modified file on the server too.
 - Re-vendors, builds, and runs the test suite before it swaps the live binary. The old binary stays as `anus-bot.previous`.
