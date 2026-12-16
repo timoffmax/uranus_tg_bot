@@ -12,6 +12,7 @@
 #   bin/deploy                 deploy origin/master
 #   bin/deploy --restart-only  restart the service; deploys no code, so it
 #                              skips the master check
+# Any other argument is refused. There is no dry-run mode.
 
 set -euo pipefail
 
@@ -32,6 +33,21 @@ log_success() { echo -e "${GREEN}[SUCCESS]${NC} $1"; }
 log_error() { echo -e "${RED}[ERROR]${NC} $1"; }
 log_warning() { echo -e "${YELLOW}[WARNING]${NC} $1"; }
 
+# Parse options before anything else, so a mistyped or unsupported option
+# (for example --dry-run) stops the script instead of running a real deploy.
+RESTART_ONLY=false
+for arg in "$@"; do
+    case "$arg" in
+        --restart-only)
+            RESTART_ONLY=true
+            ;;
+        *)
+            log_error "Unknown argument: $arg (the only option is --restart-only; there is no dry-run mode)"
+            exit 1
+            ;;
+    esac
+done
+
 # Load config
 if [ ! -f "$CONFIG_FILE" ]; then
     log_error "Config file not found: $CONFIG_FILE"
@@ -45,30 +61,30 @@ if [ ! -f "$CONFIG_FILE" ]; then
 fi
 source "$CONFIG_FILE"
 
-# Parse options
-RESTART_ONLY=false
-if [[ "${1:-}" == "--restart-only" ]]; then
-    RESTART_ONLY=true
-fi
-
 # Refuses the deploy unless the local checkout is a clean $DEPLOY_BRANCH that
-# equals origin/$DEPLOY_BRANCH. There is no override.
+# equals origin/$DEPLOY_BRANCH. There is no override. On success it sets
+# DEPLOY_SHA to the checked commit.
 check_deploy_source() {
     local current_branch
     local dirty_files
     local hidden_files
     local git_env_vars
+    local local_sha
+    local origin_sha
+    local origin_ref="refs/remotes/origin/$DEPLOY_BRANCH"
 
     # An inherited value would point every check below at another repo, so
-    # unset the variables that git rev-parse --local-env-vars lists (GIT_DIR,
-    # GIT_WORK_TREE, GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY, GIT_COMMON_DIR...).
-    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
+    # unset every variable that git rev-parse --local-env-vars lists (GIT_DIR,
+    # GIT_WORK_TREE, GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY, GIT_COMMON_DIR,
+    # GIT_CONFIG_PARAMETERS, GIT_REPLACE_REF_BASE...). Then disable replace
+    # refs, so no git command below reads a replaced object.
     if ! git_env_vars="$(git rev-parse --local-env-vars)"; then
         log_error "Cannot list the git environment variables."
         exit 1
     fi
     # shellcheck disable=SC2086 # one variable name per word
     unset $git_env_vars
+    export GIT_NO_REPLACE_OBJECTS=1
 
     # Old configs still set BRANCH. The deployed branch is fixed, so refuse
     # any other value instead of silently ignoring it.
@@ -77,12 +93,17 @@ check_deploy_source() {
         exit 1
     fi
 
-    if ! git -C "$PROJECT_DIR" fetch --quiet origin "$DEPLOY_BRANCH"; then
+    # The explicit refspec always updates $origin_ref, whatever the
+    # remote.origin.fetch setting says.
+    if ! git -C "$PROJECT_DIR" fetch --quiet origin "+refs/heads/$DEPLOY_BRANCH:$origin_ref"; then
         log_error "Cannot fetch origin/$DEPLOY_BRANCH."
         exit 1
     fi
 
-    current_branch="$(git -C "$PROJECT_DIR" branch --show-current)"
+    if ! current_branch="$(git -C "$PROJECT_DIR" branch --show-current)"; then
+        log_error "Cannot read the current branch."
+        exit 1
+    fi
     if [ "$current_branch" != "$DEPLOY_BRANCH" ]; then
         log_error "Deploy runs only from $DEPLOY_BRANCH (current: ${current_branch:-detached HEAD}). Merge the change into $DEPLOY_BRANCH and push it first."
         exit 1
@@ -116,15 +137,26 @@ check_deploy_source() {
         exit 1
     fi
 
-    if [ "$(git -C "$PROJECT_DIR" rev-parse HEAD)" != "$(git -C "$PROJECT_DIR" rev-parse "origin/$DEPLOY_BRANCH")" ]; then
+    # Compare with the full ref name: a local tag or branch named
+    # origin/$DEPLOY_BRANCH would shadow the short name.
+    if ! local_sha="$(git -C "$PROJECT_DIR" rev-parse --verify --quiet "HEAD^{commit}")" || [ -z "$local_sha" ]; then
+        log_error "Cannot resolve HEAD."
+        exit 1
+    fi
+    if ! origin_sha="$(git -C "$PROJECT_DIR" rev-parse --verify --quiet "$origin_ref^{commit}")" || [ -z "$origin_sha" ]; then
+        log_error "Cannot resolve $origin_ref."
+        exit 1
+    fi
+    if [ "$local_sha" != "$origin_sha" ]; then
         log_error "Local $DEPLOY_BRANCH differs from origin/$DEPLOY_BRANCH: push or pull first."
         exit 1
     fi
+
+    DEPLOY_SHA="$local_sha"
 }
 
 if [ "$RESTART_ONLY" = false ]; then
     check_deploy_source
-    DEPLOY_SHA="$(git -C "$PROJECT_DIR" rev-parse HEAD)"
 fi
 
 SSH_TARGET="$SERVER_USER@$SERVER_IP"
@@ -149,12 +181,52 @@ if [ "$RESTART_ONLY" = false ]; then
         export PATH=\$PATH:$GO_BIN_DIR
         cd $REMOTE_DIR
 
+        # Same as the local check: ignore inherited git variables and replace
+        # refs, so git reads and checks out this repo's real objects.
+        if ! server_git_env_vars=\$(git rev-parse --local-env-vars); then
+            echo 'Cannot list the git environment variables on the server.' >&2
+            exit 1
+        fi
+        unset \$server_git_env_vars
+        export GIT_NO_REPLACE_OBJECTS=1
+
         echo '--- Pulling latest code ---'
         # The compiled binary is tracked, and building on the server dirties
         # it, so drop the local change before fast-forwarding.
         git checkout -- $BINARY_NAME 2>/dev/null || true
         git fetch origin $DEPLOY_BRANCH --quiet
         git reset --hard $DEPLOY_SHA --quiet
+
+        # go build and go test compile every .go file in the tree, tracked or
+        # not, so stop unless HEAD equals the checked commit, git status shows
+        # nothing (untracked files included) and no tracked file is marked
+        # assume-unchanged or skip-worktree. Ignored files (vendor/, .env,
+        # build output, info/exclude entries) are not checked. Nothing is
+        # deleted here.
+        echo '--- Verifying the server checkout ---'
+        if ! server_sha=\$(git rev-parse --verify --quiet 'HEAD^{commit}') || [ \"\$server_sha\" != '$DEPLOY_SHA' ]; then
+            echo 'Server HEAD is not $DEPLOY_SHA. Aborting before the build.' >&2
+            exit 1
+        fi
+        if ! server_status=\$(git -c core.fsmonitor=false status --porcelain --untracked-files=all); then
+            echo 'Cannot read the status of the server checkout. Aborting before the build.' >&2
+            exit 1
+        fi
+        if [ -n \"\$server_status\" ]; then
+            echo 'The server checkout has changed or untracked files. Remove or move them by hand, then deploy again. Aborting before the build:' >&2
+            printf '%s\\n' \"\$server_status\" >&2
+            exit 1
+        fi
+        if ! server_files=\$(git ls-files -v); then
+            echo 'Cannot list the tracked files on the server. Aborting before the build.' >&2
+            exit 1
+        fi
+        server_hidden=\$(printf '%s\\n' \"\$server_files\" | grep -E '^([a-z]|S) ' || true)
+        if [ -n \"\$server_hidden\" ]; then
+            echo 'Tracked files on the server are marked assume-unchanged or skip-worktree. Clear the marks by hand, then deploy again. Aborting before the build:' >&2
+            printf '%s\\n' \"\$server_hidden\" >&2
+            exit 1
+        fi
         git log --oneline -1
 
         echo '--- Refreshing vendored dependencies ---'
