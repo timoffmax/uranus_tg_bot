@@ -20,13 +20,14 @@ go test ./service/detection/ -run TestIsAnusMention -v   # trigger detection sui
 
 ## Deploying
 
+- A deploy means: merge into `master`, push, then run `./bin/deploy` from a clean `master` checkout. The script refuses anything else.
 - Deploy only when the user types `/deploy` (the `deploy` skill: `./bin/deploy`, or `--restart-only` to just bounce the service). The project hook asks for confirmation when a command names `bin/deploy` literally; it is a safety net, not a guarantee (a glob such as `bin/dep*` passes).
 - The live service is `tg-anus-bot.service`, and it runs as user `tgbot`.
 
 ## Gotchas
 
 - The Go module is named `github.com/timoffmax/vocabulary-bot` for historical reasons. All internal imports use that path even though the repo is `uranus_tg_bot`.
-- The compiled binary `anus-bot` is tracked in git, so a rebuild shows up as a modified file. That happens on the server too, which is why the deploy script discards it before pulling.
+- The compiled binary `anus-bot` is tracked in git, so a rebuild shows up as a modified file. That happens on the server too, which is why the deploy script discards it before pulling. Locally, a rebuilt binary makes the deploy refuse; restore it with `git checkout HEAD -- anus-bot`.
 - Importing the `database` package connects to Postgres and runs `AutoMigrate` in `init()`; the app cannot start without a live DB. There are no migration files: the schema comes from the structs in `database/entity/`.
 - The `New*()` constructors of the request wrappers in `model/api/request/` send the request immediately.
 - The HTTP client timeout (`request.HttpClientTimeout`) must stay above the long-poll timeout.

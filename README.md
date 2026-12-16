@@ -22,8 +22,9 @@ run them before changing anything there.
 
 # Deploying
 1. `cp bin/deploy.conf.sample bin/deploy.conf` and fill in the server details
-2. `./bin/deploy` — pulls, builds and tests on the server, then swaps the binary and restarts the service
-3. `./bin/deploy --restart-only` — restart without updating the code
+2. Merge the change into `master` and push it
+3. `./bin/deploy` from a clean `master` checkout that equals `origin/master` (the script refuses anything else) — pulls, builds and tests on the server, then swaps the binary and restarts the service
+4. `./bin/deploy --restart-only` — restart without updating the code
 
 The previous binary is kept as `anus-bot.previous`, and the script rolls back to it automatically
 if the service fails to come up.
